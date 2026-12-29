@@ -25,6 +25,15 @@ services:
       # 150m; below that, new runs wait rather than fail half-written.
       MIN_FREE_MB: "150"
     read_only: true
+    # No search domain. The host's /etc/resolv.conf has `search com` (its hostname is
+    # gpu-augl2.com.com), and Docker copies that into the container. glibc then retries
+    # a name that isn't found with `.com` appended: "no-such-site-zz9.com" becomes
+    # "no-such-site-zz9.com.com", which a wildcard on com.com answers with Cloudflare
+    # addresses. "." leaves the container with no search list at all, so every lookup
+    # here is for the name as typed. lib/guard.mjs also queries absolute names, so the
+    # proxy stays correct even without this.
+    dns_search:
+      - .
     # Screenshots never touch the disk. /data is where runs are written, and it is a
     # tmpfs: a run lives there only until its zip is downloaded (or 10 minutes pass), and
     # a restart takes everything with it. It counts against mem_limit, which has room for

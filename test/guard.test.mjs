@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import dns from 'node:dns/promises';
 import {
   isPublicAddress, parseTarget, requestAllowed, resolvePublic, startProxy, ALLOWED_PORTS,
 } from '../lib/guard.mjs';
@@ -58,6 +59,34 @@ test('the in-browser fence passes the web and stops local targets', () => {
   for (const bad of ['http://127.0.0.1/', 'http://localhost/', 'http://a.localhost/', 'http://[::1]/', 'http://10.0.0.5/',
     'http://169.254.169.254/', 'http://example.com:8080/', 'file:///etc/hosts', 'chrome://version', 'ws://127.0.0.1/', 'nonsense'])
     assert.equal(requestAllowed(bad), false, bad);
+});
+
+// The prod server's /etc/resolv.conf says `search com`, so a lookup of a name that does
+// not exist is retried with `.com` appended — and com.com has a wildcard, so
+// "no-such-site-zz9.com.com" resolved to Cloudflare. The name must be queried absolute.
+test('the guard looks names up as absolute, never through a search domain', async (t) => {
+  const queried = [];
+  t.mock.method(dns, 'lookup', async (name) => {
+    queried.push(name);
+    return [{ address: '93.184.215.14', family: 4 }];
+  });
+  const addr = await resolvePublic('Example.COM');
+  assert.equal(addr.address, '93.184.215.14');
+  assert.deepEqual(queried, ['example.com.']);
+  // A name with a trailing dot already still gets exactly one.
+  queried.length = 0;
+  await resolvePublic('example.com.');
+  assert.deepEqual(queried, ['example.com.']);
+});
+
+test('a name that does not exist is refused as not found (needs DNS)', async () => {
+  for (const name of ['no-such-site-zz9.com', 'qzx81-nothing-here-4417.com']) {
+    await assert.rejects(resolvePublic(name), (err) => {
+      assert.equal(err.reason, 'dns', `${name} should not resolve`);
+      assert.equal(err.message, 'Couldn’t find that site. Check the address and try again.');
+      return true;
+    });
+  }
 });
 
 test('a name that resolves to loopback is refused as private (needs DNS)', async () => {
