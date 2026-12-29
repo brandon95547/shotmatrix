@@ -10,7 +10,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { ENGINES } from '../lib/matrix.mjs';
+import os from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { ENGINES, VIEWPORTS, shootOne } from '../lib/matrix.mjs';
 import { startProxy, guardContext, ALLOWED_PORTS } from '../lib/guard.mjs';
 
 const firefoxPrefs = {
@@ -52,6 +55,32 @@ test('no engine reaches a loopback server through the service setup', async (t) 
           assert.equal(rtc, 'undefined', `${key} still exposes RTCPeerConnection`);
         }
         await ctx.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+});
+
+// Chromium and WebKit capture an empty error page; Firefox cannot, and has to say why.
+test('an empty error page reports its status in every engine', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(404, req.url === '/sized' ? { 'content-length': '0' } : {});
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const outDir = await mkdtemp(path.join(os.tmpdir(), 'shotmatrix-'));
+  t.after(async () => { server.close(); await rm(outDir, { recursive: true, force: true }); });
+
+  for (const [key, engine] of Object.entries(ENGINES)) {
+    const browser = await engine.launcher.launch();
+    try {
+      for (const page of ['sized', 'chunked']) {
+        const r = await shootOne(browser, key, VIEWPORTS[0], {
+          url: `http://127.0.0.1:${server.address().port}/${page}`, outDir, timeout: 5000, settle: 0, fold: true,
+        });
+        assert.equal(r.status, 404, `${key} ${page}: ${r.error}`);
+        if (!r.ok) assert.equal(r.error, 'The server answered 404 with an empty page.');
       }
     } finally {
       await browser.close();

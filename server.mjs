@@ -549,7 +549,7 @@ async function runEngine(job, engineKey, dir, deadline) {
         size: r.size ?? null,
         truncated: Boolean(r.truncated),
         problems: r.problems || [],
-        error: r.ok ? null : friendly(r.error),
+        error: r.ok ? null : r.emptyPage ? r.error : friendly(r.error),
         ms: Date.now() - started,
       });
       if (!r.ok) log('cell failed', job.id, engineKey, vp.key, String(r.error).split('\n')[0].slice(0, 200));
